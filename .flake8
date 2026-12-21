@@ -1,0 +1,6 @@
+[flake8]
+max-line-length = 120
+exclude = .git,.venv,venv,.databricks,__pycache__
+# notebooks use Databricks globals (spark, dbutils, display)
+per-file-ignores =
+    src/notebooks/*.py: F821
