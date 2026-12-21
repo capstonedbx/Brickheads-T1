@@ -1,0 +1,44 @@
+# Environment config for PROD. All env-specific values live here (no hardcoding in src/).
+env: prod
+catalog: maven_market_uc
+
+schemas:
+  bronze: bronze
+  silver: silver
+  gold: gold
+  audit: audit
+
+audit:
+  table: audit_logs            # -> {catalog}.audit.audit_logs
+
+volumes:
+  checkpoints: /Volumes/{catalog}/audit/checkpoints
+  schemas: /Volumes/{catalog}/bronze/schemas
+
+secrets:
+  scope: mm-kv                 # Key Vault-backed scope; only key NAMES here, never values
+
+landing:
+  # TODO: replace <storage-account> with your ADLS account name (same for dev and prod)
+  base_path: abfss://landing@stmmbrickheads.dfs.core.windows.net
+
+sources:
+  transactions: {path: transactions, format: csv, table: transactions_raw}
+  customers:    {path: customers,    format: csv, table: customers_raw}
+  stores:       {path: stores,       format: csv, table: stores_raw}
+  regions:      {path: regions,      format: csv, table: regions_raw}
+  returns:      {path: returns,      format: csv, table: returns_raw}
+  calendar:     {path: calendar,     format: csv, table: calendar_raw}
+
+mongo:
+  uri_secret_key: mongo-uri
+  database: maven_market
+  collection: products
+  table: products_raw
+
+kafka:
+  bootstrap_secret_key: kafka-bootstrap
+  api_key_secret_key: kafka-api-key
+  api_secret_secret_key: kafka-api-secret
+  topic: maven_market_transactions
+  table: transactions_stream_raw

@@ -1,0 +1,16 @@
+resources:
+  jobs:
+    setup_uc:
+      name: mm_setup_uc_${var.env}
+      parameters:
+        - name: force_fail
+          default: "false"
+      tasks:
+        - task_key: create_schemas
+          notebook_task:
+            notebook_path: ../src/notebooks/setup_uc.py
+            base_parameters:
+              env: ${var.env}
+              bundle_root: ${workspace.file_path}
+              force_fail: "{{job.parameters.force_fail}}"
+          existing_cluster_id: 1218-184143-r9mgt670
