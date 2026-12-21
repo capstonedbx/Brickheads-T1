@@ -1,0 +1,36 @@
+bundle:
+  name: maven_market
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog:
+    description: UC catalog for this environment
+  env:
+    description: dev or prod
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://adb-7405613378095362.2.azuredatabricks.net/
+    cluster_id: 1218-184143-r9mgt670
+    variables:
+      catalog: maven_market_uc_dev
+      env: dev
+
+  prod:
+    mode: production
+    workspace:
+      host: https://adb-7405613378095362.2.azuredatabricks.net/
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - user_name: ${workspace.current_user.userName}   # whoever deploys keeps CAN_MANAGE
+        level: CAN_MANAGE
+      - group_name: mm_engineers
+        level: CAN_VIEW
+    variables:
+      catalog: maven_market_uc
+      env: prod
