@@ -5,10 +5,14 @@ include:
   - resources/*.yml
 
 variables:
-  catalog:
-    description: UC catalog for this environment
   env:
-    description: dev or prod
+    description: dev or prod (selects config/<env>.yml)
+  catalog:
+    description: UC catalog the pipeline publishes to (must match config/<env>.yml)
+  dlt_policy_id:
+    description: Cluster policy for pipeline clusters
+    lookup:
+      cluster_policy: mm-dlt-policy
 
 targets:
   dev:
