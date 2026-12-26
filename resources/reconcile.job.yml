@@ -1,0 +1,19 @@
+resources:
+  jobs:
+    reconcile:
+      name: mm_reconcile_${var.env}
+      tasks:
+        - task_key: reconcile
+          notebook_task:
+            notebook_path: ../src/notebooks/reconcile.py
+            base_parameters:
+              env: ${var.env}
+              bundle_root: ${workspace.file_path}
+          new_cluster:              # prod only; dev uses the shared cluster
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4ds_v7
+            kind: CLASSIC_PREVIEW
+            is_single_node: true
+            data_security_mode: DATA_SECURITY_MODE_AUTO
+            custom_tags:
+              project: maven_market

@@ -1,0 +1,29 @@
+resources:
+  jobs:
+    medallion:
+      name: mm_medallion_job_${var.env}
+      tasks:
+        - task_key: run_pipeline
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.mm_medallion.id}
+            full_refresh: false
+        - task_key: log_to_audit
+          depends_on:
+            - task_key: run_pipeline
+          run_if: ALL_DONE          # log metrics even when the update failed
+          max_retries: 2            # waits for the pipeline cluster to release the quota
+          min_retry_interval_millis: 120000
+          notebook_task:
+            notebook_path: ../src/notebooks/log_pipeline_run.py
+            base_parameters:
+              env: ${var.env}
+              bundle_root: ${workspace.file_path}
+              event_log_table: ${var.catalog}.audit.pipeline_event_log
+          new_cluster:              # prod only; dev uses the shared cluster
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4ds_v7
+            kind: CLASSIC_PREVIEW
+            is_single_node: true
+            data_security_mode: DATA_SECURITY_MODE_AUTO
+            custom_tags:
+              project: maven_market

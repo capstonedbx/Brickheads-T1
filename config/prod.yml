@@ -24,21 +24,70 @@ landing:
 
 sources:
   transactions: {path: transactions, format: csv, table: transactions_raw}
-  customers:    {path: customers,    format: csv, table: customers_raw}
   stores:       {path: stores,       format: csv, table: stores_raw}
   regions:      {path: regions,      format: csv, table: regions_raw}
   returns:      {path: returns,      format: csv, table: returns_raw}
   calendar:     {path: calendar,     format: csv, table: calendar_raw}
 
 mongo:
-  uri_secret_key: mongo-uri
+  uri_secret_key: mongodb
   database: maven_market
-  collection: products
-  table: products_raw
+  collections:
+    customers: {key: customer_id, table: customers_raw}
+    products:  {key: product_id,  table: products_raw}
 
 kafka:
-  bootstrap_secret_key: kafka-bootstrap
-  api_key_secret_key: kafka-api-key
-  api_secret_secret_key: kafka-api-secret
-  topic: maven_market_transactions
-  table: transactions_stream_raw
+  bootstrap_secret_key: KAFKA-BOOTSTRAP-SERVERS
+  api_key_secret_key: KAFKA-API-KEY
+  api_secret_secret_key: KAFKA-API-SECRET
+  starting_offsets: earliest
+  quarantine_table: kafka_quarantine
+  topics:
+    orders:    {topic: orders,    table: orders_raw}
+    inventory: {topic: inventory, table: inventory_raw}
+
+# Data quality rules per silver table. drop = remove bad rows, warn = keep but count, fail = stop the update.
+expectations:
+  transactions:
+    drop:
+      valid_transaction_date: "transaction_date IS NOT NULL"
+      valid_keys: "product_id IS NOT NULL AND customer_id IS NOT NULL AND store_id IS NOT NULL"
+      positive_quantity: "quantity > 0"
+  orders:
+    drop:
+      valid_json: "order_id IS NOT NULL"
+      valid_keys: "product_id IS NOT NULL AND customer_id IS NOT NULL AND store_id IS NOT NULL"
+      positive_quantity: "quantity > 0"
+    warn:
+      event_time_present: "event_time IS NOT NULL"
+  inventory:
+    drop:
+      valid_json: "event_id IS NOT NULL"
+      valid_keys: "product_id IS NOT NULL AND store_id IS NOT NULL"
+      valid_event_type: "event_type IN ('SALE', 'RESTOCK')"
+    warn:
+      non_negative_stock: "stock_after >= 0"
+  returns:
+    drop:
+      valid_return_date: "return_date IS NOT NULL"
+      positive_quantity: "quantity > 0"
+  stores:
+    fail:
+      store_id_present: "store_id IS NOT NULL"
+  regions:
+    fail:
+      region_id_present: "region_id IS NOT NULL"
+  calendar:
+    drop:
+      valid_date: "date IS NOT NULL"
+  customers:
+    drop:
+      customer_id_present: "customer_id IS NOT NULL"
+    warn:
+      known_country: "customer_country IN ('USA', 'Canada', 'Mexico')"
+  products:
+    drop:
+      product_id_present: "product_id IS NOT NULL"
+    warn:
+      positive_price: "product_retail_price > 0"
+      cost_below_price: "product_cost <= product_retail_price"
