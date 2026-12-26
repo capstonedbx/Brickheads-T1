@@ -1,0 +1,73 @@
+# Governance rules shared by dev and prod. Notebooks and pipelines read this file, nothing is hardcoded in src/.
+# {catalog} names come from config/<env>.yml.
+
+# ---- FILL IN: login emails of the test users (exactly as shown in Settings -> Identity and access -> Users) ----
+region_mapping:
+  # user_email, data_region (compared with the table's data_region tag), sales_regions (values in the data, "*" = all)
+  - {user_email: "rm_central@capstonedbxgmail.onmicrosoft.com", data_region: NA, sales_regions: ["Central West"]}
+  - {user_email: "rm_mexico@capstonedbxgmail.onmicrosoft.com", data_region: NA,
+     sales_regions: ["Mexico Central", "Mexico South", "Mexico West"]}
+
+# ---- Governed tags: created once in Catalog Explorer, checked by apply_governance ----
+governed_tags:
+  classification: [PII, Financial, Public]
+  data_region: [EU, NA, APAC]
+  owner_team: [data_engineering, analytics, governance]
+  data_sensitivity: [public, internal, confidential, restricted]
+
+# ---- Groups ----
+pii_exempt_groups: [Admin, Data_Compliance]                                 # see real PII
+region_exempt_groups: [Admin, Data_Compliance, mm_engineers, analysts]      # see every region
+structural_exempt_groups: [Admin]                                           # can read untagged gold tables
+
+grants:
+  Admin:             {catalog: [USE CATALOG, USE SCHEMA, SELECT]}
+  Data_Compliance:   {catalog: [USE CATALOG, USE SCHEMA, SELECT]}
+  analysts:          {catalog: [USE CATALOG], schemas: {gold: [USE SCHEMA, SELECT]}}
+  # Table by table on purpose: agg_product_performance holds company-wide totals, so managers must not read it.
+  regional_managers:
+    catalog: [USE CATALOG]
+    schemas: {gold: [USE SCHEMA]}
+    gold_tables: [dim_date, dim_store, dim_product, dim_customer_current, fact_sales, fact_returns,
+                  inventory_current, agg_sales_region_month]
+
+# ---- Tags on catalog and schemas (tables inherit them, columns do not) ----
+# owner_team / data_sensitivity must NOT be set on the catalog or on gold: gold tables would inherit them and the
+# structural rule would never fire. tests/test_governance.py checks this.
+catalog_tags: {data_region: NA}
+schema_tags:
+  bronze: {owner_team: data_engineering, data_sensitivity: restricted}
+  silver: {owner_team: data_engineering, data_sensitivity: confidential}
+  audit:  {owner_team: governance, data_sensitivity: internal}
+
+# ---- Structural rule: every gold table must be listed here with both required tags ----
+required_gold_tags: [owner_team, data_sensitivity]
+gold_tables:
+  dim_date:                {owner_team: data_engineering, data_sensitivity: public, classification: Public}
+  dim_store:               {owner_team: data_engineering, data_sensitivity: internal, classification: Public}
+  dim_product:             {owner_team: data_engineering, data_sensitivity: internal, classification: Financial}
+  dim_product_history:     {owner_team: data_engineering, data_sensitivity: internal, classification: Financial}
+  dim_customer_current:    {owner_team: data_engineering, data_sensitivity: restricted, classification: PII}
+  dim_customer:            {owner_team: data_engineering, data_sensitivity: restricted, classification: PII}
+  fact_sales:              {owner_team: data_engineering, data_sensitivity: confidential, classification: Financial}
+  fact_returns:            {owner_team: data_engineering, data_sensitivity: confidential, classification: Financial}
+  inventory_current:       {owner_team: data_engineering, data_sensitivity: internal, classification: Public}
+  agg_sales_region_month:  {owner_team: analytics, data_sensitivity: confidential, classification: Financial}
+  agg_product_performance: {owner_team: analytics, data_sensitivity: confidential, classification: Financial}
+
+# ---- Column tags: any table in these schemas that has one of these columns gets the tag ----
+column_tags:
+  - schemas: [bronze, silver, gold]
+    tag: classification
+    value: PII
+    columns: [first_name, last_name, full_name, customer_acct_num, customer_address, customer_postal_code, birthdate]
+  - schemas: [silver, gold]
+    tag: classification
+    value: Financial
+    columns: [product_retail_price, product_cost, unit_margin, margin_pct, revenue, cost, profit, return_amount,
+              yearly_income]
+  # marks the column the region row filter reads (one per table)
+  - schemas: [gold]
+    tag: data_region
+    value: NA
+    columns: [sales_region]
