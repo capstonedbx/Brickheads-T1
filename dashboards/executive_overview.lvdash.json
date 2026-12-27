@@ -1,0 +1,918 @@
+{
+  "datasets": [
+    {
+      "name": "kpis",
+      "displayName": "Revenue and profit per store",
+      "queryLines": [
+        "SELECT s.store_country, s.sales_region, f.store_id,\n",
+        "       sum(f.revenue) AS revenue, sum(f.profit) AS profit,\n",
+        "       coalesce(sum(f.revenue) FILTER (WHERE year(f.transaction_date) = 1997), 0) AS revenue_1997,\n",
+        "       coalesce(sum(f.revenue) FILTER (WHERE year(f.transaction_date) = 1998), 0) AS revenue_1998,\n",
+        "       count(DISTINCT year(f.transaction_date)) = 2 AS sold_both_years\n",
+        "FROM gold.fact_sales f\n",
+        "JOIN gold.dim_store s ON f.store_id = s.store_id\n",
+        "WHERE f.sales_source = 'historical'\n",
+        "GROUP BY s.store_country, s.sales_region, f.store_id\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Profit Margin",
+          "description": "Profit / revenue",
+          "expression": "SUM(`profit`) / NULLIF(SUM(`revenue`), 0)"
+        },
+        {
+          "displayName": "YoY Growth",
+          "description": "1998 vs 1997, all stores",
+          "expression": "SUM(`revenue_1998`) / NULLIF(SUM(`revenue_1997`), 0) - 1"
+        },
+        {
+          "displayName": "YoY Same Stores",
+          "description": "1998 vs 1997, only stores with sales in both years",
+          "expression": "SUM(CASE WHEN `sold_both_years` THEN `revenue_1998` END) / NULLIF(SUM(CASE WHEN `sold_both_years` THEN `revenue_1997` END), 0) - 1"
+        }
+      ]
+    },
+    {
+      "name": "monthly",
+      "displayName": "Revenue by month, country and year",
+      "queryLines": [
+        "SELECT date_format(f.transaction_date, 'MM-MMM') AS month, CAST(year(f.transaction_date) AS STRING) AS year,\n",
+        "       s.store_country, s.sales_region, sum(f.revenue) AS revenue\n",
+        "FROM gold.fact_sales f\n",
+        "JOIN gold.dim_store s ON f.store_id = s.store_id\n",
+        "WHERE f.sales_source = 'historical'\n",
+        "GROUP BY ALL\n",
+        "ORDER BY year, month\n"
+      ]
+    },
+    {
+      "name": "brands",
+      "displayName": "Top 10 brands, ranked on all sales",
+      "queryLines": [
+        "WITH top_brands AS (\n",
+        "  SELECT p.product_brand\n",
+        "  FROM gold.fact_sales f\n",
+        "  JOIN gold.dim_product p ON f.product_id = p.product_id\n",
+        "  WHERE f.sales_source = 'historical'\n",
+        "  GROUP BY p.product_brand\n",
+        "  ORDER BY sum(f.profit) DESC\n",
+        "  LIMIT 10\n",
+        ")\n",
+        "SELECT p.product_brand, s.store_country, s.sales_region, CAST(year(f.transaction_date) AS STRING) AS year,\n",
+        "       sum(f.revenue) AS revenue, sum(f.profit) AS profit\n",
+        "FROM gold.fact_sales f\n",
+        "JOIN gold.dim_product p ON f.product_id = p.product_id\n",
+        "JOIN gold.dim_store s ON f.store_id = s.store_id\n",
+        "WHERE f.sales_source = 'historical' AND p.product_brand IN (SELECT product_brand FROM top_brands)\n",
+        "GROUP BY ALL\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Brand Margin",
+          "description": "Profit / revenue",
+          "expression": "SUM(`profit`) / NULLIF(SUM(`revenue`), 0)"
+        }
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "Overview",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Executive Overview\n",
+                "\n",
+                "Full years 1997 and 1998. Live Kafka orders are on the Real-Time Ops dashboard."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(revenue)",
+                  "displayName": "Total Revenue",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Total Revenue",
+                "showDescription": true,
+                "description": "1997 + 1998"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-margin",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "measure(Profit Margin)",
+                      "expression": "MEASURE(`Profit Margin`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Profit Margin)",
+                  "displayName": "Profit Margin",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Profit Margin",
+                "showDescription": true,
+                "description": "Profit / revenue"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-yoy",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "measure(YoY Growth)",
+                      "expression": "MEASURE(`YoY Growth`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(YoY Growth)",
+                  "displayName": "YoY Growth",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "YoY Growth",
+                "showDescription": true,
+                "description": "1998 vs 1997. Empty if no 1997 sales"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-yoy-same",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "measure(YoY Same Stores)",
+                      "expression": "MEASURE(`YoY Same Stores`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(YoY Same Stores)",
+                  "displayName": "YoY Growth, Same Stores",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "YoY Growth, Same Stores",
+                "showDescription": true,
+                "description": "Only stores with sales in both years"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue-by-month",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "monthly",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Month"
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Revenue",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "year",
+                  "displayName": "Year",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Revenue by month"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 8,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue-by-country",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "monthly",
+                  "fields": [
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "year",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Year"
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Revenue",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "store_country",
+                  "displayName": "Country",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Revenue by country"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 5,
+            "width": 4,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "products",
+      "displayName": "Products",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "products-title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Products\n",
+                "\n",
+                "The 10 most profitable brands, ranked on all sales. Filters change their numbers, not which brands are listed."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-year",
+            "queries": [
+              {
+                "name": "filter-year_brands",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "year",
+                    "displayName": "Year",
+                    "queryName": "filter-year_brands"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Year"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-brand",
+            "queries": [
+              {
+                "name": "filter-brand_brands",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "product_brand",
+                      "expression": "`product_brand`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "product_brand",
+                    "displayName": "Brand",
+                    "queryName": "filter-brand_brands"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Brand"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "top-brands",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "sum(profit)",
+                      "expression": "SUM(`profit`)"
+                    },
+                    {
+                      "name": "product_brand",
+                      "expression": "`product_brand`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(profit)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Profit",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 2
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "product_brand",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Brand"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Top 10 brands by profit"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "brand-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "product_brand",
+                      "expression": "`product_brand`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "sum(profit)",
+                      "expression": "SUM(`profit`)"
+                    },
+                    {
+                      "name": "measure(Brand Margin)",
+                      "expression": "MEASURE(`Brand Margin`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "product_brand",
+                    "displayName": "Brand"
+                  },
+                  {
+                    "fieldName": "sum(revenue)",
+                    "displayName": "Revenue",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "sum(profit)",
+                    "displayName": "Profit",
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 2
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "measure(Brand Margin)",
+                    "displayName": "Margin",
+                    "format": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Brand detail"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 4,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "global-filters",
+      "displayName": "Global filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "global-country",
+            "queries": [
+              {
+                "name": "global-country_kpis",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-country_monthly",
+                "query": {
+                  "datasetName": "monthly",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-country_brands",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_kpis"
+                  },
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_monthly"
+                  },
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_brands"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Country"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "global-region",
+            "queries": [
+              {
+                "name": "global-region_kpis",
+                "query": {
+                  "datasetName": "kpis",
+                  "fields": [
+                    {
+                      "name": "sales_region",
+                      "expression": "`sales_region`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-region_monthly",
+                "query": {
+                  "datasetName": "monthly",
+                  "fields": [
+                    {
+                      "name": "sales_region",
+                      "expression": "`sales_region`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-region_brands",
+                "query": {
+                  "datasetName": "brands",
+                  "fields": [
+                    {
+                      "name": "sales_region",
+                      "expression": "`sales_region`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "sales_region",
+                    "displayName": "Sales region",
+                    "queryName": "global-region_kpis"
+                  },
+                  {
+                    "fieldName": "sales_region",
+                    "displayName": "Sales region",
+                    "queryName": "global-region_monthly"
+                  },
+                  {
+                    "fieldName": "sales_region",
+                    "displayName": "Sales region",
+                    "queryName": "global-region_brands"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sales region"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#F7F8FA",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "widgetBorderColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#11171C",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#0072B2",
+        "#E69F00",
+        "#009E73",
+        "#CC79A7",
+        "#D55E00",
+        "#56B4E9"
+      ],
+      "widgetHeaderAlignment": "LEFT"
+    }
+  }
+}
