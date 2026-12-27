@@ -9,4 +9,11 @@ resources:
             base_parameters:
               catalog: ${var.catalog}
               env: ${var.env}
-          existing_cluster_id: 1218-184143-r9mgt670
+          new_cluster:              # prod only; dev uses the shared cluster
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4ds_v7
+            kind: CLASSIC_PREVIEW
+            is_single_node: true
+            data_security_mode: DATA_SECURITY_MODE_AUTO
+            custom_tags:
+              project: maven_market

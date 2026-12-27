@@ -66,7 +66,7 @@ COLUMN_SUMS = {
 # number of silver rows matching a condition: (table, SQL condition) -> expected count
 CONDITION_COUNTS = {
     ("products", "recyclable"): 873, ("products", "low_fat"): 552,
-    ("customers", "last_name IS NULL"): 1,
+    ("customers", "last_name IS NULL"): 0,   # the surname of customer 5140 is really the text "None"
     ("customers", "member_card = 'Bronze'"): 5_703, ("customers", "member_card = 'Normal'"): 2_420,
     ("customers", "member_card = 'Golden'"): 1_198, ("customers", "member_card = 'Silver'"): 960,
     ("stores", "store_country = 'USA'"): 13, ("stores", "store_country = 'Mexico'"): 9,
