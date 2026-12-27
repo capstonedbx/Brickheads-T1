@@ -1,0 +1,40 @@
+resources:
+  jobs:
+    governance:
+      name: mm_governance_${var.env}
+      tasks:
+        - task_key: apply_governance
+          notebook_task:
+            notebook_path: ../src/notebooks/apply_governance.py
+            base_parameters:
+              env: ${var.env}
+              bundle_root: ${workspace.file_path}
+          new_cluster:              # prod only; dev uses the shared cluster
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4ds_v7
+            kind: CLASSIC_PREVIEW
+            is_single_node: true
+            data_security_mode: DATA_SECURITY_MODE_AUTO
+            custom_tags:
+              project: maven_market
+
+    structural_rule_demo:
+      name: mm_structural_rule_demo_${var.env}
+      parameters:
+        - name: action            # create | tag | cleanup
+          default: create
+      tasks:
+        - task_key: structural_rule_demo
+          notebook_task:
+            notebook_path: ../src/notebooks/structural_rule_demo.py
+            base_parameters:
+              env: ${var.env}
+              bundle_root: ${workspace.file_path}
+          new_cluster:              # prod only; dev uses the shared cluster
+            spark_version: 17.3.x-scala2.13
+            node_type_id: Standard_D4ds_v7
+            kind: CLASSIC_PREVIEW
+            is_single_node: true
+            data_security_mode: DATA_SECURITY_MODE_AUTO
+            custom_tags:
+              project: maven_market
