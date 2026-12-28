@@ -9,7 +9,7 @@ from mavenmarket.ingest.mongo import all_columns, normalize_docs
 from mavenmarket.logging.audit import AUDIT_COLUMNS
 from mavenmarket.logging.pipeline_events import build_rows, flow_metrics_sql
 from mavenmarket.pipeline.quality import expectations, quarantine_condition
-from mavenmarket.pipeline.specs import SPECS, to_expr, typed_exprs
+from mavenmarket.pipeline.specs import ORDER_LOOKUPS, SPECS, to_expr, typed_exprs
 
 CONFIG_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config")
 
@@ -28,7 +28,16 @@ def test_config_sources_mongo_kafka(cfg):
 
 def test_every_expectation_table_has_a_spec(cfg):
     for table in cfg.require("expectations"):
-        assert table in SPECS
+        assert table in SPECS or table == "orders_enriched"   # built from a join, not from a bronze table
+
+
+def test_order_lookups_use_real_columns_and_never_clash():
+    taken = {c[0] for c in SPECS["orders"]}
+    for table, key in (("products", "product_id"), ("stores", "store_id")):
+        assert ORDER_LOOKUPS[table][0] == key and key in taken
+        assert set(ORDER_LOOKUPS[table]) <= {c[0] for c in SPECS[table]}
+        assert not taken & set(ORDER_LOOKUPS[table][1:])
+        taken |= set(ORDER_LOOKUPS[table])
 
 
 def test_expectations_split_by_level(cfg):

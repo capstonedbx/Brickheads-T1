@@ -60,6 +60,10 @@ expectations:
       positive_quantity: "quantity > 0"
     warn:
       event_time_present: "event_time IS NOT NULL"
+  orders_enriched:
+    warn:
+      product_found: "product_name IS NOT NULL"
+      store_found: "store_name IS NOT NULL"
   inventory:
     drop:
       valid_json: "event_id IS NOT NULL"

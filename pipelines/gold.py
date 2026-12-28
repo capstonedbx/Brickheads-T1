@@ -10,6 +10,7 @@ sys.path.insert(0, f"{ROOT}/src")
 
 from mavenmarket.config import load_config  # noqa: E402
 from mavenmarket.governance import load_governance, require_gold_tags  # noqa: E402
+from mavenmarket.pipeline.specs import DATE_PARTS  # noqa: E402
 
 cfg = load_config(spark.conf.get("mm.env"), f"{ROOT}/config")
 gov = load_governance(f"{ROOT}/config")
@@ -36,9 +37,15 @@ def store_regions():
 
 
 # ---------- dimensions ----------
-@gold_table("dim_date", "Date dimension")
+@gold_table("dim_date", "Date dimension: the 1997-98 calendar plus every day from the first to the last live order")
 def dim_date():
-    return spark.read.table(f"{SILVER}.calendar").withColumn("date_key", date_key("date"))
+    calendar = spark.read.table(f"{SILVER}.calendar")
+    live = (spark.read.table(f"{SILVER}.orders")
+            .agg(F.min("transaction_date").alias("first_day"), F.max("transaction_date").alias("last_day"))
+            .select(F.explode(F.sequence("first_day", "last_day")).alias("date"))
+            .join(calendar.select("date"), "date", "left_anti")
+            .selectExpr("date", *DATE_PARTS))
+    return calendar.unionByName(live).withColumn("date_key", date_key("date"))
 
 
 @gold_table("dim_store", "Stores with their sales region")

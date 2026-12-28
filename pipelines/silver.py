@@ -10,7 +10,8 @@ sys.path.insert(0, f"{ROOT}/src")
 from mavenmarket.config import load_config  # noqa: E402
 from mavenmarket.pipeline.quality import expectations, quarantine_condition  # noqa: E402
 from mavenmarket.pipeline.specs import (  # noqa: E402
-    CUSTOMER_HISTORY_COLUMNS, INVENTORY_JSON_SCHEMA, ORDER_JSON_SCHEMA, PRODUCT_HISTORY_COLUMNS, typed_exprs)
+    CUSTOMER_HISTORY_COLUMNS, DATE_PARTS, INVENTORY_JSON_SCHEMA, ORDER_JSON_SCHEMA, ORDER_LOOKUPS,
+    PRODUCT_HISTORY_COLUMNS, typed_exprs)
 
 cfg = load_config(spark.conf.get("mm.env"), f"{ROOT}/config")
 BRONZE = f"{cfg.catalog}.{cfg.require('schemas', 'bronze')}"
@@ -69,12 +70,7 @@ def regions():
 @rules("calendar")
 def calendar():
     return (spark.read.table(bronze("calendar")).selectExpr(*typed_exprs("calendar")).dropDuplicates(["date"])
-            .withColumn("year", F.year("date"))
-            .withColumn("quarter", F.quarter("date"))
-            .withColumn("month", F.month("date"))
-            .withColumn("month_name", F.date_format("date", "MMMM"))
-            .withColumn("day_of_week", F.date_format("date", "EEEE"))
-            .withColumn("is_weekend", F.dayofweek("date").isin(1, 7)))
+            .selectExpr("*", *DATE_PARTS))
 
 
 # ---------- MongoDB master data: snapshot -> SCD ----------
@@ -137,6 +133,21 @@ def orders():
     return (parsed("orders", ORDER_JSON_SCHEMA).drop("raw_value")
             .withWatermark("event_time", "1 hour")
             .dropDuplicatesWithinWatermark(["order_id"]))
+
+
+@dp.table(name=f"{SILVER}.orders_enriched",
+          comment="Live orders joined with product and store data (stream-static join)")
+@rules("orders_enriched")
+def orders_enriched():
+    """The orders are a stream, products and stores are static tables: each new order is joined once, with the
+    product and store data of that moment. Left joins, so an order is never lost."""
+    orders_stream = spark.readStream.table(f"{SILVER}.orders")
+    products_static = spark.read.table(f"{SILVER}.products").select(*ORDER_LOOKUPS["products"])
+    stores_static = spark.read.table(f"{SILVER}.stores").select(*ORDER_LOOKUPS["stores"])
+    return (orders_stream
+            .join(products_static, "product_id", "left")
+            .join(stores_static, "store_id", "left")
+            .withColumn("revenue", F.col("quantity") * F.col("product_retail_price")))
 
 
 @dp.table(name=f"{SILVER}.inventory_events", comment="Live stock changes from Kafka, typed and validated")

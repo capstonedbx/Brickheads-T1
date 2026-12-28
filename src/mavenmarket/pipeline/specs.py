@@ -57,6 +57,19 @@ SPECS = {
                   ("stock_status", "upper", "data.stock_status")],
 }
 
+# silver.orders_enriched: columns the orders stream takes from each static table (the join key comes first)
+ORDER_LOOKUPS = {
+    "products": ["product_id", "product_brand", "product_name", "product_retail_price", "product_cost"],
+    "stores": ["store_id", "store_name", "store_city", "store_country", "region_id"],
+}
+
+# Date parts of silver.calendar, also used for the live dates in gold.dim_date
+DATE_PARTS = [
+    "year(date) AS year", "quarter(date) AS quarter", "month(date) AS month",
+    "date_format(date, 'MMMM') AS month_name", "date_format(date, 'EEEE') AS day_of_week",
+    "dayofweek(date) IN (1, 7) AS is_weekend",
+]
+
 # Columns whose change creates a new SCD2 version of a customer
 CUSTOMER_HISTORY_COLUMNS = ["customer_address", "customer_city", "customer_state_province",
                             "customer_postal_code", "customer_country", "marital_status", "yearly_income",
