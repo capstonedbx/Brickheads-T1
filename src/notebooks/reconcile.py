@@ -156,6 +156,11 @@ for col, dim, key in (("product_id", "products", "product_id"), ("customer_id", 
                       ("store_id", "stores", "store_id")):
     results.append(check("bronze->silver", f"orders: {col} not found in {dim}", 0,
                          one(f"SELECT count(*) FROM {S}.orders o LEFT ANTI JOIN {S}.{dim} d ON o.{col} = d.{key}")))
+# stream-static join: every live order is in orders_enriched once, with its product and its store
+results.append(check("bronze->silver", "orders_enriched: rows = silver.orders", count(f"{S}.orders"),
+                     count(f"{S}.orders_enriched")))
+results.append(check("bronze->silver", "orders_enriched: orders without a product or a store", 0,
+                     count(f"{S}.orders_enriched", "product_name IS NULL OR store_name IS NULL")))
 
 # COMMAND ----------
 
@@ -199,7 +204,11 @@ results += [
     check(g, "return amount", E["return_amount"], as_float(r.a), MONEY_TOLERANCE),
     check(g, "dim_store rows", E["stores"], count(f"{G}.dim_store")),
     check(g, "dim_store rows without a region", 0, count(f"{G}.dim_store", "sales_region IS NULL")),
-    check(g, "dim_date rows", E["calendar"], count(f"{G}.dim_date")),
+    check(g, "dim_date rows 1997-98", E["calendar"], count(f"{G}.dim_date", "year <= 1998")),
+    check(g, "dim_date repeated dates", 0,
+          one(f"SELECT count(*) - count(DISTINCT date_key) FROM {G}.dim_date")),
+    check(g, "sales without a row in dim_date", 0,
+          one(f"SELECT count(*) FROM {G}.fact_sales f LEFT ANTI JOIN {G}.dim_date d ON f.date_key = d.date_key")),
     check(g, "dim_product rows", E["products"], count(f"{G}.dim_product")),
     check(g, "dim_customer current rows", E["customers"], count(f"{G}.dim_customer", "is_current")),
     check(g, "agg_sales_region_month revenue = fact_sales revenue",
