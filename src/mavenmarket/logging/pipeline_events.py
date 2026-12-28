@@ -7,16 +7,28 @@ def latest_update_sql(event_log_table):
             "WHERE event_type = 'create_update' ORDER BY timestamp DESC LIMIT 1")
 
 
+def update_state_sql(event_log_table, update_id):
+    """Latest state of one update (RUNNING, COMPLETED, FAILED, CANCELED, ...)."""
+    return (f"SELECT details:update_progress.state::string AS state FROM {event_log_table} "
+            f"WHERE event_type = 'update_progress' AND origin.update_id = '{update_id}' "
+            "ORDER BY timestamp DESC LIMIT 1")
+
+
+TERMINAL_STATES = ("COMPLETED", "FAILED", "CANCELED")
+
+
 def flow_metrics_sql(event_log_table, update_id):
     return f"""
         SELECT origin.flow_name AS flow_name,
                min(timestamp) AS start_ts,
                max(timestamp) AS end_ts,
-               -- the last flow_progress event often carries only metrics (status NULL), so take the last
-               -- NON-null status, and report FAILED if the flow failed at any point in the update
+               -- a flow logs several events per update (QUEUED, STARTING, RUNNING, COMPLETED, ...) and
+               -- some carry only metrics with no status. Decide from all of them, not from the last one.
                CASE WHEN count_if(details:flow_progress.status::string = 'FAILED') > 0 THEN 'FAILED'
+                    WHEN count_if(details:flow_progress.status::string IN ('COMPLETED', 'SKIPPED')) > 0
+                         THEN 'COMPLETED'
                     ELSE max_by(details:flow_progress.status::string, timestamp)
-                         FILTER (WHERE details:flow_progress.status IS NOT NULL) END AS status,
+                         FILTER (WHERE details:flow_progress.status::string IS NOT NULL) END AS status,
                sum(coalesce(details:flow_progress.metrics.num_output_rows::bigint, 0)) AS rows_out,
                sum(coalesce(details:flow_progress.data_quality.dropped_records::bigint, 0)) AS rows_dropped
         FROM {event_log_table}

@@ -110,3 +110,9 @@ def test_deep_recon_tables_and_columns_exist():
         assert cc in cols[ct] and pc in cols[pt]
     assert set(PRODUCT_HISTORY_COLUMNS) <= cols["products"]
     assert silver_filter("customers") == "__END_AT IS NULL" and silver_filter("stores") == "true"
+
+
+def test_skipped_flows_count_as_success_in_the_audit_log():
+    from mavenmarket.logging.pipeline_events import flow_metrics_sql
+    sql = " ".join(flow_metrics_sql("c.audit.log", "u1").split())
+    assert "IN ('COMPLETED', 'SKIPPED')) > 0 THEN 'COMPLETED'" in sql

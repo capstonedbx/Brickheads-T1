@@ -1,5 +1,6 @@
 bundle:
   name: maven_market
+  databricks_cli_version: ">= 1.32.0"   # same minimum on laptops and in GitHub Actions
 
 include:
   - resources/*.yml
@@ -13,6 +14,13 @@ variables:
     description: Cluster policy for pipeline clusters
     lookup:
       cluster_policy: mm-dlt-policy
+  deploy_sp:
+    description: Application ID of sp-mm-cicd. Deploys prod from GitHub Actions, runs it and owns its tables
+    default: 07a7b451-c441-4199-8a29-508e7d6d0420
+  warehouse_id:
+    description: SQL warehouse of the dashboards (looked up by name)
+    lookup:
+      warehouse: Serverless Starter Warehouse
 
 targets:
   dev:
@@ -25,13 +33,18 @@ targets:
       catalog: maven_market_uc_dev
       env: dev
 
+  # Deployed only by .github/workflows/deploy.yml when a PR is merged into main.
   prod:
     mode: production
+    git:
+      branch: main                # a deploy from any other branch is refused
     workspace:
       host: https://adb-7405613378095362.2.azuredatabricks.net/
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+      root_path: /Workspace/Users/${var.deploy_sp}/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: ${var.deploy_sp}
     permissions:
-      - user_name: ${workspace.current_user.userName}   # whoever deploys keeps CAN_MANAGE
+      - service_principal_name: ${var.deploy_sp}
         level: CAN_MANAGE
       - group_name: mm_engineers
         level: CAN_VIEW
