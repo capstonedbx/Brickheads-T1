@@ -93,11 +93,6 @@ def original_prices():
             .select("product_id", "product_retail_price", "product_cost"))
 
 
-def current_prices():
-    """Today's price and cost (SCD1 table), used for live Kafka orders, which happen now."""
-    return spark.read.table(f"{SILVER}.products").select("product_id", "product_retail_price", "product_cost")
-
-
 # ---------- facts ----------
 @gold_table("fact_sales", "Historical + live sales with revenue, cost and profit")
 @dp.expect("product_price_found", "product_retail_price IS NOT NULL")   # visible in the Data quality tab
@@ -106,9 +101,9 @@ def fact_sales():
     hist = (spark.read.table(f"{SILVER}.transactions").select(*cols)
             .withColumn("order_id", F.lit(None).cast("string")).withColumn("sales_source", F.lit("historical"))
             .join(original_prices(), "product_id", "left"))
-    live = (spark.read.table(f"{SILVER}.orders").select(*cols, "order_id")
-            .withColumn("sales_source", F.lit("kafka"))
-            .join(current_prices(), "product_id", "left"))
+    live = (spark.read.table(f"{SILVER}.orders_enriched")
+            .select(*cols, "order_id", "product_retail_price", "product_cost")
+            .withColumn("sales_source", F.lit("kafka")))
     return (hist.unionByName(live)
             .join(store_regions(), "store_id", "left")
             .withColumn("date_key", date_key("transaction_date"))
