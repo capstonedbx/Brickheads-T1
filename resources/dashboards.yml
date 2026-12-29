@@ -11,6 +11,9 @@ targets:
           warehouse_id: ${var.warehouse_id}
           dataset_catalog: ${var.catalog}
           embed_credentials: false
+          permissions:
+            - group_name: executives
+              level: CAN_READ
         regional_sales:
           display_name: Regional Sales (${var.env})
           file_path: ../dashboards/regional_sales.lvdash.json

@@ -17,13 +17,17 @@ governed_tags:
 
 # ---- Groups ----
 pii_exempt_groups: [Admin, Data_Compliance]                                 # see real PII
-region_exempt_groups: [Admin, Data_Compliance, mm_engineers, analysts]      # see every region
+region_exempt_groups: [Admin, Data_Compliance, mm_engineers, analysts, executives]      # see every region
 structural_exempt_groups: [Admin]                                           # can read untagged gold tables
 
 grants:
   Admin:             {catalog: [USE CATALOG, USE SCHEMA, SELECT]}
   Data_Compliance:   {catalog: [USE CATALOG, USE SCHEMA, SELECT]}
   analysts:          {catalog: [USE CATALOG], schemas: {gold: [USE SCHEMA, SELECT]}}
+  executives:
+    catalog: [USE CATALOG]
+    schemas: {gold: [USE SCHEMA]}
+    gold_tables: [fact_sales, dim_store, dim_product]
   # Table by table on purpose: agg_product_performance holds company-wide totals, so managers must not read it.
   regional_managers:
     catalog: [USE CATALOG]
