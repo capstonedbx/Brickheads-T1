@@ -1,0 +1,37 @@
+# The 4 dashboards, deployed to prod only. In dev they were imported by hand (P7), so a dev deploy must not add copies.
+# The files name tables as schema.table; dataset_catalog adds the catalog of the target.
+# embed_credentials: false = "Individual data permissions": every viewer's own masks and row filters apply (P6).
+targets:
+  prod:
+    resources:
+      dashboards:
+        executive_overview:
+          display_name: Executive Overview (${var.env})
+          file_path: ../dashboards/executive_overview.lvdash.json
+          warehouse_id: ${var.warehouse_id}
+          dataset_catalog: ${var.catalog}
+          embed_credentials: false
+          permissions:
+            - group_name: executives
+              level: CAN_READ
+        regional_sales:
+          display_name: Regional Sales (${var.env})
+          file_path: ../dashboards/regional_sales.lvdash.json
+          warehouse_id: ${var.warehouse_id}
+          dataset_catalog: ${var.catalog}
+          embed_credentials: false
+          permissions:
+            - group_name: regional_managers
+              level: CAN_READ
+        realtime_ops:
+          display_name: Real-Time Ops (${var.env})
+          file_path: ../dashboards/realtime_ops.lvdash.json
+          warehouse_id: ${var.warehouse_id}
+          dataset_catalog: ${var.catalog}
+          embed_credentials: false
+        platform_health:
+          display_name: Platform Health (${var.env})
+          file_path: ../dashboards/platform_health.lvdash.json
+          warehouse_id: ${var.warehouse_id}
+          dataset_catalog: ${var.catalog}
+          embed_credentials: false

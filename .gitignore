@@ -1,0 +1,11 @@
+.databricks/
+.venv/
+__pycache__/
+*.env
+.env*
+data/
+*.csv
+!tests/fixtures/*.csv
+.databrickscfg
+!designer/*.csv
+dashboards/import/

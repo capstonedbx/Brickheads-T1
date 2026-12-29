@@ -1,0 +1,1005 @@
+{
+  "datasets": [
+    {
+      "name": "runs",
+      "displayName": "Pipeline runs",
+      "queryLines": [
+        "WITH runs AS (\n",
+        "  SELECT origin.update_id AS update_id,\n",
+        "         min(timestamp) AS started_at,\n",
+        "         max(timestamp) FILTER (WHERE event_type = 'update_progress') AS ended_at,\n",
+        "         max_by(details:update_progress.state::string, timestamp)\n",
+        "           FILTER (WHERE event_type = 'update_progress') AS state\n",
+        "  FROM audit.pipeline_event_log\n",
+        "  WHERE origin.update_id IS NOT NULL\n",
+        "  GROUP BY origin.update_id\n",
+        "  HAVING count_if(event_type = 'create_update') > 0\n",
+        ")\n",
+        "SELECT date_format(started_at, 'MM-dd HH:mm') AS run, CAST(started_at AS DATE) AS run_date,\n",
+        "       coalesce(state, 'UNKNOWN') AS state,\n",
+        "       round((unix_timestamp(ended_at) - unix_timestamp(started_at)) / 60.0, 1) AS minutes\n",
+        "FROM runs\n",
+        "ORDER BY started_at\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Run Success",
+          "description": "Completed runs / all runs",
+          "expression": "COUNT(CASE WHEN `state` = 'COMPLETED' THEN 1 END) / NULLIF(COUNT(`state`), 0)"
+        }
+      ]
+    },
+    {
+      "name": "health",
+      "displayName": "Health KPIs",
+      "queryLines": [
+        "WITH runs AS (\n",
+        "  SELECT origin.update_id AS update_id,\n",
+        "         min(timestamp) AS started_at,\n",
+        "         max(timestamp) FILTER (WHERE event_type = 'update_progress') AS ended_at,\n",
+        "         max_by(details:update_progress.state::string, timestamp)\n",
+        "           FILTER (WHERE event_type = 'update_progress') AS state\n",
+        "  FROM audit.pipeline_event_log\n",
+        "  WHERE origin.update_id IS NOT NULL\n",
+        "  GROUP BY origin.update_id\n",
+        "  HAVING count_if(event_type = 'create_update') > 0\n",
+        ")\n",
+        "SELECT (SELECT count(*) FROM silver.kafka_quarantine) AS quarantined_messages,\n",
+        "       (SELECT coalesce(sum(details:flow_progress.data_quality.dropped_records::bigint), 0)\n",
+        "        FROM audit.pipeline_event_log\n",
+        "        WHERE event_type = 'flow_progress'\n",
+        "          AND origin.update_id = (SELECT max_by(update_id, started_at) FROM runs)) AS dropped_latest_run\n"
+      ]
+    },
+    {
+      "name": "dropped",
+      "displayName": "Dropped records per run and table",
+      "queryLines": [
+        "WITH runs AS (\n",
+        "  SELECT origin.update_id AS update_id,\n",
+        "         min(timestamp) AS started_at,\n",
+        "         max(timestamp) FILTER (WHERE event_type = 'update_progress') AS ended_at,\n",
+        "         max_by(details:update_progress.state::string, timestamp)\n",
+        "           FILTER (WHERE event_type = 'update_progress') AS state\n",
+        "  FROM audit.pipeline_event_log\n",
+        "  WHERE origin.update_id IS NOT NULL\n",
+        "  GROUP BY origin.update_id\n",
+        "  HAVING count_if(event_type = 'create_update') > 0\n",
+        ")\n",
+        "SELECT date_format(r.started_at, 'MM-dd HH:mm') AS run, CAST(r.started_at AS DATE) AS run_date,\n",
+        "       regexp_extract(e.origin.flow_name, '([^.]+)$', 1) AS table_name,\n",
+        "       sum(e.details:flow_progress.data_quality.dropped_records::bigint) AS dropped_records\n",
+        "FROM audit.pipeline_event_log e\n",
+        "JOIN runs r ON e.origin.update_id = r.update_id\n",
+        "WHERE e.event_type = 'flow_progress'\n",
+        "GROUP BY ALL\n",
+        "HAVING dropped_records > 0\n",
+        "ORDER BY run\n"
+      ]
+    },
+    {
+      "name": "rules",
+      "displayName": "Quality rules, latest run with data",
+      "queryLines": [
+        "WITH runs AS (\n",
+        "  SELECT origin.update_id AS update_id,\n",
+        "         min(timestamp) AS started_at,\n",
+        "         max(timestamp) FILTER (WHERE event_type = 'update_progress') AS ended_at,\n",
+        "         max_by(details:update_progress.state::string, timestamp)\n",
+        "           FILTER (WHERE event_type = 'update_progress') AS state\n",
+        "  FROM audit.pipeline_event_log\n",
+        "  WHERE origin.update_id IS NOT NULL\n",
+        "  GROUP BY origin.update_id\n",
+        "  HAVING count_if(event_type = 'create_update') > 0\n",
+        "),\n",
+        "checks AS (\n",
+        "  SELECT r.started_at,\n",
+        "         explode(from_json(e.details:flow_progress.data_quality.expectations::string,\n",
+        "           'array<struct<name:string,dataset:string,passed_records:bigint,failed_records:bigint>>')) AS x\n",
+        "  FROM audit.pipeline_event_log e\n",
+        "  JOIN runs r ON e.origin.update_id = r.update_id\n",
+        "  WHERE e.event_type = 'flow_progress'\n",
+        "),\n",
+        "per_run AS (\n",
+        "  SELECT regexp_extract(x.dataset, '([^.]+)$', 1) AS table_name, x.name AS rule, started_at,\n",
+        "         sum(x.passed_records) AS passed, sum(x.failed_records) AS failed\n",
+        "  FROM checks\n",
+        "  GROUP BY ALL\n",
+        "),\n",
+        "ranked AS (\n",
+        "  SELECT *, row_number() OVER (PARTITION BY table_name, rule ORDER BY started_at DESC) AS rn\n",
+        "  FROM per_run WHERE passed + failed > 0\n",
+        ")\n",
+        "SELECT table_name, rule, passed, failed, failed / (passed + failed) AS failed_share, started_at AS run_time\n",
+        "FROM ranked\n",
+        "WHERE rn = 1\n",
+        "ORDER BY failed DESC, table_name, rule\n"
+      ]
+    },
+    {
+      "name": "steps",
+      "displayName": "Logged steps by job and status",
+      "queryLines": [
+        "SELECT CAST(end_ts AS DATE) AS run_date, job, coalesce(status, 'UNKNOWN') AS status, count(*) AS steps,\n",
+        "       count_if(status = 'FAILED') AS failed_steps\n",
+        "FROM audit.audit_logs\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "errors",
+      "displayName": "Latest logged errors",
+      "queryLines": [
+        "SELECT CAST(end_ts AS DATE) AS run_date, end_ts, job, step, left(error_message, 300) AS error_message, user\n",
+        "FROM audit.audit_logs\n",
+        "WHERE status = 'FAILED'\n",
+        "ORDER BY end_ts DESC\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "health",
+      "displayName": "Health",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Platform Health\n",
+                "\n",
+                "Pipeline runs from the event log, errors from our own audit_logs table. Times are UTC."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-success",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "fields": [
+                    {
+                      "name": "measure(Run Success)",
+                      "expression": "MEASURE(`Run Success`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Run Success)",
+                  "displayName": "Pipeline Run Success",
+                  "format": {
+                    "type": "number-percent",
+                    "decimalPlaces": {
+                      "type": "exact",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline Run Success",
+                "showDescription": true,
+                "description": "Completed runs / all runs"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-errors",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "steps",
+                  "fields": [
+                    {
+                      "name": "sum(failed_steps)",
+                      "expression": "SUM(`failed_steps`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(failed_steps)",
+                  "displayName": "Logged Errors"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Logged Errors",
+                "showDescription": true,
+                "description": "FAILED steps in audit_logs"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-dropped",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "health",
+                  "fields": [
+                    {
+                      "name": "dropped_latest_run",
+                      "expression": "`dropped_latest_run`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "dropped_latest_run",
+                  "displayName": "Dropped, Latest Run"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Dropped, Latest Run",
+                "showDescription": true,
+                "description": "Rows removed by quality rules. Not filtered"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-quarantine",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "health",
+                  "fields": [
+                    {
+                      "name": "quarantined_messages",
+                      "expression": "`quarantined_messages`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "quarantined_messages",
+                  "displayName": "Quarantined Messages"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Quarantined Messages",
+                "showDescription": true,
+                "description": "Bad Kafka messages, all time. Not filtered"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "run-minutes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "fields": [
+                    {
+                      "name": "run",
+                      "expression": "`run`"
+                    },
+                    {
+                      "name": "minutes",
+                      "expression": "`minutes`"
+                    },
+                    {
+                      "name": "state",
+                      "expression": "`state`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "run",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Run (UTC)"
+                },
+                "y": {
+                  "fieldName": "minutes",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Minutes"
+                },
+                "color": {
+                  "fieldName": "state",
+                  "displayName": "State",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "COMPLETED",
+                        "color": "#009E73"
+                      },
+                      {
+                        "value": "SUCCESS",
+                        "color": "#009E73"
+                      },
+                      {
+                        "value": "FAILED",
+                        "color": "#D55E00"
+                      },
+                      {
+                        "value": "CANCELED",
+                        "color": "#E69F00"
+                      },
+                      {
+                        "value": "UNKNOWN",
+                        "color": "#9AA5B1"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Pipeline run time (minutes)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "dropped-by-run",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "dropped",
+                  "fields": [
+                    {
+                      "name": "run",
+                      "expression": "`run`"
+                    },
+                    {
+                      "name": "dropped_records",
+                      "expression": "`dropped_records`"
+                    },
+                    {
+                      "name": "table_name",
+                      "expression": "`table_name`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "run",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Run (UTC)"
+                },
+                "y": {
+                  "fieldName": "dropped_records",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Records"
+                },
+                "color": {
+                  "fieldName": "table_name",
+                  "displayName": "Table",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Dropped records per run"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 7,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-table",
+            "queries": [
+              {
+                "name": "filter-table_dropped",
+                "query": {
+                  "datasetName": "dropped",
+                  "fields": [
+                    {
+                      "name": "table_name",
+                      "expression": "`table_name`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter-table_rules",
+                "query": {
+                  "datasetName": "rules",
+                  "fields": [
+                    {
+                      "name": "table_name",
+                      "expression": "`table_name`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "table_name",
+                    "displayName": "Table (dropped records and rules)",
+                    "queryName": "filter-table_dropped"
+                  },
+                  {
+                    "fieldName": "table_name",
+                    "displayName": "Table (dropped records and rules)",
+                    "queryName": "filter-table_rules"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Table (dropped records and rules)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-job",
+            "queries": [
+              {
+                "name": "filter-job_steps",
+                "query": {
+                  "datasetName": "steps",
+                  "fields": [
+                    {
+                      "name": "job",
+                      "expression": "`job`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "filter-job_errors",
+                "query": {
+                  "datasetName": "errors",
+                  "fields": [
+                    {
+                      "name": "job",
+                      "expression": "`job`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "job",
+                    "displayName": "Job (logged steps and errors)",
+                    "queryName": "filter-job_steps"
+                  },
+                  {
+                    "fieldName": "job",
+                    "displayName": "Job (logged steps and errors)",
+                    "queryName": "filter-job_errors"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Job (logged steps and errors)"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "rules",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "rules",
+                  "fields": [
+                    {
+                      "name": "table_name",
+                      "expression": "`table_name`"
+                    },
+                    {
+                      "name": "rule",
+                      "expression": "`rule`"
+                    },
+                    {
+                      "name": "passed",
+                      "expression": "`passed`"
+                    },
+                    {
+                      "name": "failed",
+                      "expression": "`failed`"
+                    },
+                    {
+                      "name": "failed_share",
+                      "expression": "`failed_share`"
+                    },
+                    {
+                      "name": "run_time",
+                      "expression": "`run_time`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "table_name",
+                    "displayName": "Table"
+                  },
+                  {
+                    "fieldName": "rule",
+                    "displayName": "Rule"
+                  },
+                  {
+                    "fieldName": "passed",
+                    "displayName": "Passed"
+                  },
+                  {
+                    "fieldName": "failed",
+                    "displayName": "Failed"
+                  },
+                  {
+                    "fieldName": "failed_share",
+                    "displayName": "Failed %",
+                    "format": {
+                      "type": "number-percent",
+                      "decimalPlaces": {
+                        "type": "exact",
+                        "places": 1
+                      }
+                    }
+                  },
+                  {
+                    "fieldName": "run_time",
+                    "displayName": "Run (UTC)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Quality rules, latest run with data"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 7,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "steps-by-job",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "steps",
+                  "fields": [
+                    {
+                      "name": "job",
+                      "expression": "`job`"
+                    },
+                    {
+                      "name": "sum(steps)",
+                      "expression": "SUM(`steps`)"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "job",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Job"
+                },
+                "y": {
+                  "fieldName": "sum(steps)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Steps"
+                },
+                "color": {
+                  "fieldName": "status",
+                  "displayName": "Status",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "COMPLETED",
+                        "color": "#009E73"
+                      },
+                      {
+                        "value": "SUCCESS",
+                        "color": "#009E73"
+                      },
+                      {
+                        "value": "FAILED",
+                        "color": "#D55E00"
+                      },
+                      {
+                        "value": "CANCELED",
+                        "color": "#E69F00"
+                      },
+                      {
+                        "value": "UNKNOWN",
+                        "color": "#9AA5B1"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Logged steps by job"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 13,
+            "width": 5,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "errors",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "errors",
+                  "fields": [
+                    {
+                      "name": "end_ts",
+                      "expression": "`end_ts`"
+                    },
+                    {
+                      "name": "job",
+                      "expression": "`job`"
+                    },
+                    {
+                      "name": "step",
+                      "expression": "`step`"
+                    },
+                    {
+                      "name": "error_message",
+                      "expression": "`error_message`"
+                    },
+                    {
+                      "name": "user",
+                      "expression": "`user`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "end_ts",
+                    "displayName": "Time (UTC)"
+                  },
+                  {
+                    "fieldName": "job",
+                    "displayName": "Job"
+                  },
+                  {
+                    "fieldName": "step",
+                    "displayName": "Step"
+                  },
+                  {
+                    "fieldName": "error_message",
+                    "displayName": "Error"
+                  },
+                  {
+                    "fieldName": "user",
+                    "displayName": "Run by"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Latest logged errors"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 20,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ]
+    },
+    {
+      "name": "global-filters",
+      "displayName": "Global filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "global-date",
+            "queries": [
+              {
+                "name": "global-date_runs",
+                "query": {
+                  "datasetName": "runs",
+                  "fields": [
+                    {
+                      "name": "run_date",
+                      "expression": "`run_date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-date_dropped",
+                "query": {
+                  "datasetName": "dropped",
+                  "fields": [
+                    {
+                      "name": "run_date",
+                      "expression": "`run_date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-date_steps",
+                "query": {
+                  "datasetName": "steps",
+                  "fields": [
+                    {
+                      "name": "run_date",
+                      "expression": "`run_date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-date_errors",
+                "query": {
+                  "datasetName": "errors",
+                  "fields": [
+                    {
+                      "name": "run_date",
+                      "expression": "`run_date`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "run_date",
+                    "displayName": "Run date (UTC)",
+                    "queryName": "global-date_runs"
+                  },
+                  {
+                    "fieldName": "run_date",
+                    "displayName": "Run date (UTC)",
+                    "queryName": "global-date_dropped"
+                  },
+                  {
+                    "fieldName": "run_date",
+                    "displayName": "Run date (UTC)",
+                    "queryName": "global-date_steps"
+                  },
+                  {
+                    "fieldName": "run_date",
+                    "displayName": "Run date (UTC)",
+                    "queryName": "global-date_errors"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Run date (UTC)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#F7F8FA",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "widgetBorderColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#11171C",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#0072B2",
+        "#E69F00",
+        "#009E73",
+        "#CC79A7",
+        "#D55E00",
+        "#56B4E9"
+      ],
+      "widgetHeaderAlignment": "LEFT"
+    }
+  }
+}

@@ -1,0 +1,30 @@
+name: ci
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - run: flake8 src tests pipelines
+      - name: No hardcoded catalogs or storage paths in src/
+        run: |
+          if grep -rnE "maven_market_uc(_dev)?|abfss://" src/ pipelines/; then
+            echo "Hardcoded value found - move it to config/*.yml"; exit 1
+          fi
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q

@@ -1,0 +1,820 @@
+{
+  "datasets": [
+    {
+      "name": "per_minute",
+      "displayName": "Orders per minute and store (last 60 minutes of events)",
+      "queryLines": [
+        "WITH last_event AS (SELECT date_trunc('MINUTE', max(event_time)) AS last_minute FROM silver.orders),\n",
+        "minutes AS (\n",
+        "  SELECT explode(sequence(timestampadd(MINUTE, -59, last_minute), last_minute, INTERVAL 1 MINUTE)) AS minute\n",
+        "  FROM last_event\n",
+        "),\n",
+        "counts AS (\n",
+        "  SELECT date_trunc('MINUTE', event_time) AS minute, store_id, count(*) AS orders\n",
+        "  FROM silver.orders GROUP BY 1, 2\n",
+        ")\n",
+        "SELECT m.minute, s.store_country, concat(s.store_name, ', ', s.store_city) AS store, coalesce(c.orders, 0) AS orders\n",
+        "FROM minutes m\n",
+        "CROSS JOIN gold.dim_store s\n",
+        "LEFT JOIN counts c ON m.minute = c.minute AND s.store_id = c.store_id\n",
+        "ORDER BY m.minute\n"
+      ],
+      "columns": [
+        {
+          "displayName": "Orders per Minute",
+          "description": "Orders / minutes that had at least one order",
+          "expression": "SUM(`orders`) / NULLIF(COUNT(DISTINCT CASE WHEN `orders` > 0 THEN `minute` END), 0)"
+        }
+      ]
+    },
+    {
+      "name": "order_stream",
+      "displayName": "All live orders per store",
+      "queryLines": [
+        "SELECT s.store_country, concat(s.store_name, ', ', s.store_city) AS store, count(*) AS live_orders, max(o.event_time) AS last_order_time\n",
+        "FROM silver.orders o\n",
+        "JOIN gold.dim_store s ON o.store_id = s.store_id\n",
+        "GROUP BY ALL\n",
+        "ORDER BY last_order_time DESC\n"
+      ]
+    },
+    {
+      "name": "stock",
+      "displayName": "Alert counts per store",
+      "queryLines": [
+        "SELECT s.store_country, concat(s.store_name, ', ', s.store_city) AS store,\n",
+        "       count_if(i.stock_after <= i.reorder_point) AS alerts,\n",
+        "       count_if(i.stock_after <= 0) AS out_of_stock\n",
+        "FROM gold.inventory_current i\n",
+        "JOIN gold.dim_store s ON i.store_id = s.store_id\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "alerts",
+      "displayName": "Inventory alerts",
+      "queryLines": [
+        "SELECT s.store_country, concat(s.store_name, ', ', s.store_city) AS store, p.product_name, i.stock_after, i.reorder_point,\n",
+        "       CASE WHEN i.stock_after <= 0 THEN 'Out of stock' ELSE 'Low stock' END AS alert, i.last_event_time\n",
+        "FROM gold.inventory_current i\n",
+        "JOIN gold.dim_store s ON i.store_id = s.store_id\n",
+        "JOIN gold.dim_product p ON i.product_id = p.product_id\n",
+        "WHERE i.stock_after <= i.reorder_point\n",
+        "ORDER BY i.stock_after, i.reorder_point DESC\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "operations",
+      "displayName": "Operations",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Real-Time Ops\n",
+                "\n",
+                "Live orders and stock from Kafka, as of the last pipeline run. Charts show the 60 minutes up to the latest order. Times are UTC."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-opm",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "per_minute",
+                  "fields": [
+                    {
+                      "name": "measure(Orders per Minute)",
+                      "expression": "MEASURE(`Orders per Minute`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "measure(Orders per Minute)",
+                  "displayName": "Orders / Minute",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Orders / Minute",
+                "showDescription": true,
+                "description": "Average over minutes with orders"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-window",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "per_minute",
+                  "fields": [
+                    {
+                      "name": "sum(orders)",
+                      "expression": "SUM(`orders`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(orders)",
+                  "displayName": "Orders in Window"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Orders in Window",
+                "showDescription": true,
+                "description": "Last 60 minutes of events"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-alerts",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "stock",
+                  "fields": [
+                    {
+                      "name": "sum(alerts)",
+                      "expression": "SUM(`alerts`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(alerts)",
+                  "displayName": "Inventory Alerts"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Inventory Alerts",
+                "showDescription": true,
+                "description": "At or below the reorder point"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-out",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "stock",
+                  "fields": [
+                    {
+                      "name": "sum(out_of_stock)",
+                      "expression": "SUM(`out_of_stock`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(out_of_stock)",
+                  "displayName": "Out of Stock"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Out of Stock",
+                "showDescription": true,
+                "description": "Stock is zero or less"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "orders-per-minute",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "per_minute",
+                  "fields": [
+                    {
+                      "name": "minute",
+                      "expression": "`minute`"
+                    },
+                    {
+                      "name": "sum(orders)",
+                      "expression": "SUM(`orders`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "minute",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Minute (UTC)"
+                },
+                "y": {
+                  "fieldName": "sum(orders)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Orders"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Orders per minute"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 7,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "order-stream",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "order_stream",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    },
+                    {
+                      "name": "live_orders",
+                      "expression": "`live_orders`"
+                    },
+                    {
+                      "name": "last_order_time",
+                      "expression": "`last_order_time`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store"
+                  },
+                  {
+                    "fieldName": "live_orders",
+                    "displayName": "Live orders"
+                  },
+                  {
+                    "fieldName": "last_order_time",
+                    "displayName": "Latest order (UTC)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Live orders by store, latest first"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 5,
+            "width": 5,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "filter-alert",
+            "queries": [
+              {
+                "name": "filter-alert_alerts",
+                "query": {
+                  "datasetName": "alerts",
+                  "fields": [
+                    {
+                      "name": "alert",
+                      "expression": "`alert`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "alert",
+                    "displayName": "Alert type (chart and list below)",
+                    "queryName": "filter-alert_alerts"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Alert type (chart and list below)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "alerts-by-store",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "alerts",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    },
+                    {
+                      "name": "count(*)",
+                      "expression": "COUNT(`*`)"
+                    },
+                    {
+                      "name": "alert",
+                      "expression": "`alert`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "store",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  },
+                  "displayName": "Store"
+                },
+                "y": {
+                  "fieldName": "count(*)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Alerts"
+                },
+                "color": {
+                  "fieldName": "alert",
+                  "displayName": "Alert",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Out of stock",
+                        "color": "#D55E00"
+                      },
+                      {
+                        "value": "Low stock",
+                        "color": "#E69F00"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Inventory alerts by store"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 13,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "alert-list",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "alerts",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    },
+                    {
+                      "name": "product_name",
+                      "expression": "`product_name`"
+                    },
+                    {
+                      "name": "alert",
+                      "expression": "`alert`"
+                    },
+                    {
+                      "name": "stock_after",
+                      "expression": "`stock_after`"
+                    },
+                    {
+                      "name": "reorder_point",
+                      "expression": "`reorder_point`"
+                    },
+                    {
+                      "name": "last_event_time",
+                      "expression": "`last_event_time`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store"
+                  },
+                  {
+                    "fieldName": "product_name",
+                    "displayName": "Product"
+                  },
+                  {
+                    "fieldName": "alert",
+                    "displayName": "Alert"
+                  },
+                  {
+                    "fieldName": "stock_after",
+                    "displayName": "Stock"
+                  },
+                  {
+                    "fieldName": "reorder_point",
+                    "displayName": "Reorder point"
+                  },
+                  {
+                    "fieldName": "last_event_time",
+                    "displayName": "Last change (UTC)"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Inventory alerts, lowest stock first"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 12,
+            "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "global-filters",
+      "displayName": "Global filters",
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "global-country",
+            "queries": [
+              {
+                "name": "global-country_per_minute",
+                "query": {
+                  "datasetName": "per_minute",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-country_order_stream",
+                "query": {
+                  "datasetName": "order_stream",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-country_stock",
+                "query": {
+                  "datasetName": "stock",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-country_alerts",
+                "query": {
+                  "datasetName": "alerts",
+                  "fields": [
+                    {
+                      "name": "store_country",
+                      "expression": "`store_country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_per_minute"
+                  },
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_order_stream"
+                  },
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_stock"
+                  },
+                  {
+                    "fieldName": "store_country",
+                    "displayName": "Country",
+                    "queryName": "global-country_alerts"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Country"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "global-store",
+            "queries": [
+              {
+                "name": "global-store_per_minute",
+                "query": {
+                  "datasetName": "per_minute",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-store_order_stream",
+                "query": {
+                  "datasetName": "order_stream",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-store_stock",
+                "query": {
+                  "datasetName": "stock",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "global-store_alerts",
+                "query": {
+                  "datasetName": "alerts",
+                  "fields": [
+                    {
+                      "name": "store",
+                      "expression": "`store`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store",
+                    "queryName": "global-store_per_minute"
+                  },
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store",
+                    "queryName": "global-store_order_stream"
+                  },
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store",
+                    "queryName": "global-store_stock"
+                  },
+                  {
+                    "fieldName": "store",
+                    "displayName": "Store",
+                    "queryName": "global-store_alerts"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Store"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#F7F8FA",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "widgetBorderColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#11171C",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#0072B2",
+        "#E69F00",
+        "#009E73",
+        "#CC79A7",
+        "#D55E00",
+        "#56B4E9"
+      ],
+      "widgetHeaderAlignment": "LEFT"
+    }
+  }
+}

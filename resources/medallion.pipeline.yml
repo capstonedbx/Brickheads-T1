@@ -1,0 +1,38 @@
+resources:
+  pipelines:
+    mm_medallion:
+      name: mm_medallion_${var.env}
+      catalog: ${var.catalog}
+      schema: bronze
+      edition: ADVANCED            # needed for expectations + auto CDC
+      channel: CURRENT
+      serverless: false            # classic compute (4-vCPU quota, no serverless)
+      photon: false
+      continuous: false            # triggered: runs, then shuts down
+      clusters:
+        - label: default           # update + maintenance clusters, single node
+          policy_id: ${var.dlt_policy_id}
+          apply_policy_default_values: true
+          node_type_id: Standard_D4ds_v7
+          num_workers: 0
+          spark_conf:
+            spark.databricks.cluster.profile: singleNode
+            spark.master: "local[*]"
+          custom_tags:
+            ResourceClass: SingleNode
+            project: maven_market
+      configuration:
+        mm.env: ${var.env}
+        mm.bundle_root: ${workspace.file_path}
+        pipelines.clusterShutdown.delay: 60s   # free the 4 vCPUs quickly after an update
+      event_log:
+        catalog: ${var.catalog}
+        schema: audit
+        name: pipeline_event_log
+      libraries:
+        - notebook:
+            path: ../pipelines/bronze.py
+        - file:
+            path: ../pipelines/silver.py
+        - file:
+            path: ../pipelines/gold.py
