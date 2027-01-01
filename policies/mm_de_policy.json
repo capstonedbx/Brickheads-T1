@@ -1,0 +1,43 @@
+{
+  "is_single_node": {
+    "type": "fixed",
+    "value": true
+  },
+  "num_workers": {
+    "type": "fixed",
+    "value": 0,
+    "hidden": true
+  },
+  "spark_version": {
+    "type": "allowlist",
+    "values": [
+      "17.3.x-scala2.13"
+    ],
+    "defaultValue": "17.3.x-scala2.13"
+  },
+  "node_type_id": {
+    "type": "regex",
+    "defaultValue": "Standard_D4ds_v7",
+    "pattern": "Standard_(F|D)[0-9]+.*"
+  },
+  "driver_node_type_id": {
+    "type": "regex",
+    "defaultValue": "Standard_D4ds_v7",
+    "pattern": "Standard_(F|D)[0-9]+.*"
+  },
+  "autotermination_minutes": {
+    "type": "range",
+    "defaultValue": 10,
+    "minValue": 10,
+    "maxValue": 15
+  },
+  "azure_attributes.availability": {
+    "type": "fixed",
+    "value": "ON_DEMAND_AZURE",
+    "hidden": true
+  },
+  "custom_tags.project": {
+    "type": "fixed",
+    "value": "maven_market"
+  }
+}
