@@ -2,6 +2,11 @@ resources:
   jobs:
     medallion:
       name: mm_medallion_job_${var.env}
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 16 * * ?"   # every day at 4 PM
+        timezone_id: Asia/Kolkata
+        pause_status: UNPAUSED
       tasks:
         - task_key: run_pipeline
           pipeline_task:
